@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>지뢰찾기</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Segoe UI', sans-serif;
+    background: #1a1a2e;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    color: #eee;
+  }
+
+  h1 {
+    font-size: 2rem;
+    margin-bottom: 16px;
+    letter-spacing: 2px;
+    color: #e94560;
+  }
+
+  .controls {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  .controls button {
+    padding: 8px 18px;
+    border: none;
+    border-radius: 6px;
+    background: #16213e;
+    color: #eee;
+    cursor: pointer;
+    font-size: 0.9rem;
+    border: 1px solid #0f3460;
+    transition: background 0.2s;
+  }
+
+  .controls button:hover, .controls button.active {
+    background: #e94560;
+    color: #fff;
+    border-color: #e94560;
+  }
+
+  .status-bar {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    background: #16213e;
+    padding: 10px 24px;
+    border-radius: 10px;
+    margin-bottom: 14px;
+    border: 1px solid #0f3460;
+    font-size: 1.1rem;
+    min-width: 280px;
+    justify-content: space-between;
+  }
+
+  .status-bar span { font-size: 1.4rem; }
+
+  #reset-btn {
+    font-size: 1.4rem;
+    background: none;
+    border: none;
+    cursor: pointer;
+    transition: transform 0.1s;
+  }
+
+  #reset-btn:hover { transform: scale(1.2); }
+
+  #board {
+    display: inline-grid;
+    gap: 2px;
+    background: #0f3460;
+    padding: 6px;
+    border-radius: 8px;
+    border: 2px solid #e94560;
+    user-select: none;
+  }
+
+  .cell {
+    width: 32px;
+    height: 32px;
+    background: #16213e;
+    border: 1px solid #0f3460;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.85rem;
+    font-weight: bold;
+    cursor: pointer;
+    transition: background 0.1s;
+  }
+
+  .cell:hover:not(.revealed):not(.flagged) {
+    background: #1a4a7a;
+  }
+
+  .cell.revealed {
+    background: #0d1b2a;
+    cursor: default;
+    border-color: #0a1520;
+  }
+
+  .cell.mine-hit {
+    background: #e94560;
+  }
+
+  .cell.mine-reveal {
+    background: #2a0f1e;
+  }
+
+  .cell.flagged { cursor: pointer; }
+
+  .n1 { color: #4fc3f7; }
+  .n2 { color: #81c784; }
+  .n3 { color: #e57373; }
+  .n4 { color: #9575cd; }
+  .n5 { color: #ff8a65; }
+  .n6 { color: #4dd0e1; }
+  .n7 { color: #f06292; }
+  .n8 { color: #aaa; }
+
+  #message {
+    margin-top: 14px;
+    font-size: 1.2rem;
+    font-weight: bold;
+    height: 28px;
+    color: #e94560;
+    letter-spacing: 1px;
+  }
+</style>
+</head>
+<body>
+
+<h1>💣 지뢰찾기</h1>
+
+<div class="controls">
+  <button id="btn-easy" class="active" onclick="setDifficulty('easy')">쉬움 (9×9)</button>
+  <button id="btn-medium" onclick="setDifficulty('medium')">보통 (16×16)</button>
+  <button id="btn-hard" onclick="setDifficulty('hard')">어려움 (30×16)</button>
+</div>
+
+<div class="status-bar">
+  <div>💣 <span id="mine-count">10</span></div>
+  <button id="reset-btn" onclick="startGame()" title="새 게임">🙂</button>
+  <div>⏱ <span id="timer">0</span></div>
+</div>
+
+<div id="board"></div>
+<div id="message"></div>
+
+<script>
+const DIFFICULTIES = {
+  easy:   { rows: 9,  cols: 9,  mines: 10 },
+  medium: { rows: 16, cols: 16, mines: 40 },
+  hard:   { rows: 16, cols: 30, mines: 99 },
+};
+
+let config = { ...DIFFICULTIES.easy };
+let board = [], revealed = [], flagged = [], mineSet = new Set();
+let gameOver = false, firstClick = true;
+let timerInterval = null, seconds = 0;
+
+function setDifficulty(level) {
+  config = { ...DIFFICULTIES[level] };
+  document.querySelectorAll('.controls button').forEach(b => b.classList.remove('active'));
+  document.getElementById('btn-' + level).classList.add('active');
+  startGame();
+}
+
+function startGame() {
+  clearInterval(timerInterval);
+  seconds = 0;
+  gameOver = false;
+  firstClick = true;
+  mineSet.clear();
+
+  const { rows, cols } = config;
+  board = Array.from({ length: rows }, () => Array(cols).fill(0));
+  revealed = Array.from({ length: rows }, () => Array(cols).fill(false));
+  flagged = Array.from({ length: rows }, () => Array(cols).fill(false));
+
+  document.getElementById('timer').textContent = '0';
+  document.getElementById('mine-count').textContent = config.mines;
+  document.getElementById('message').textContent = '';
+  document.getElementById('reset-btn').textContent = '🙂';
+
+  renderBoard();
+}
+
+function placeMines(safeR, safeC) {
+  const { rows, cols, mines } = config;
+  const safe = new Set();
+  for (let dr = -1; dr <= 1; dr++)
+    for (let dc = -1; dc <= 1; dc++) {
+      const nr = safeR + dr, nc = safeC + dc;
+      if (nr >= 0 && nr < rows && nc >= 0 && nc < cols)
+        safe.add(nr * cols + nc);
+    }
+
+  while (mineSet.size < mines) {
+    const pos = Math.floor(Math.random() * rows * cols);
+    if (!safe.has(pos)) mineSet.add(pos);
+  }
+
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++)
+      board[r][c] = mineSet.has(r * cols + c) ? -1 : 0;
+
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++)
+      if (board[r][c] !== -1)
+        board[r][c] = countAdjacentMines(r, c);
+}
+
+function countAdjacentMines(r, c) {
+  let count = 0;
+  forNeighbors(r, c, (nr, nc) => { if (board[nr][nc] === -1) count++; });
+  return count;
+}
+
+function forNeighbors(r, c, fn) {
+  const { rows, cols } = config;
+  for (let dr = -1; dr <= 1; dr++)
+    for (let dc = -1; dc <= 1; dc++) {
+      if (dr === 0 && dc === 0) continue;
+      const nr = r + dr, nc = c + dc;
+      if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) fn(nr, nc);
+    }
+}
+
+function renderBoard() {
+  const boardEl = document.getElementById('board');
+  boardEl.style.gridTemplateColumns = `repeat(${config.cols}, 32px)`;
+  boardEl.innerHTML = '';
+
+  for (let r = 0; r < config.rows; r++) {
+    for (let c = 0; c < config.cols; c++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.dataset.r = r;
+      cell.dataset.c = c;
+      cell.addEventListener('click', onLeftClick);
+      cell.addEventListener('contextmenu', onRightClick);
+      boardEl.appendChild(cell);
+    }
+  }
+}
+
+function getCellEl(r, c) {
+  return document.querySelector(`.cell[data-r="${r}"][data-c="${c}"]`);
+}
+
+function updateCell(r, c) {
+  const el = getCellEl(r, c);
+  if (!el) return;
+  el.className = 'cell';
+  el.textContent = '';
+
+  if (flagged[r][c]) {
+    el.classList.add('flagged');
+    el.textContent = '🚩';
+  } else if (revealed[r][c]) {
+    el.classList.add('revealed');
+    const val = board[r][c];
+    if (val === -1) {
+      el.classList.add('mine-reveal');
+      el.textContent = '💣';
+    } else if (val > 0) {
+      el.textContent = val;
+      el.classList.add('n' + val);
+    }
+  }
+}
+
+function onLeftClick(e) {
+  if (gameOver) return;
+  const r = +e.currentTarget.dataset.r;
+  const c = +e.currentTarget.dataset.c;
+  if (flagged[r][c] || revealed[r][c]) return;
+
+  if (firstClick) {
+    firstClick = false;
+    placeMines(r, c);
+    timerInterval = setInterval(() => {
+      seconds++;
+      document.getElementById('timer').textContent = seconds;
+    }, 1000);
+  }
+
+  if (board[r][c] === -1) {
+    revealMines(r, c);
+    return;
+  }
+
+  flood(r, c);
+  checkWin();
+}
+
+function onRightClick(e) {
+  e.preventDefault();
+  if (gameOver) return;
+  const r = +e.currentTarget.dataset.r;
+  const c = +e.currentTarget.dataset.c;
+  if (revealed[r][c]) return;
+
+  flagged[r][c] = !flagged[r][c];
+  const remaining = config.mines - flagged.flat().filter(Boolean).length;
+  document.getElementById('mine-count').textContent = remaining;
+  updateCell(r, c);
+}
+
+function flood(r, c) {
+  if (revealed[r][c] || flagged[r][c]) return;
+  revealed[r][c] = true;
+  updateCell(r, c);
+  if (board[r][c] === 0)
+    forNeighbors(r, c, (nr, nc) => flood(nr, nc));
+}
+
+function revealMines(hitR, hitC) {
+  gameOver = true;
+  clearInterval(timerInterval);
+  document.getElementById('reset-btn').textContent = '😵';
+  document.getElementById('message').textContent = '💥 게임 오버!';
+
+  for (let r = 0; r < config.rows; r++)
+    for (let c = 0; c < config.cols; c++)
+      if (board[r][c] === -1) {
+        revealed[r][c] = true;
+        updateCell(r, c);
+      }
+
+  const el = getCellEl(hitR, hitC);
+  if (el) { el.classList.add('mine-hit'); el.textContent = '💣'; }
+}
+
+function checkWin() {
+  const { rows, cols, mines } = config;
+  let unrevealedSafe = 0;
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++)
+      if (!revealed[r][c] && board[r][c] !== -1) unrevealedSafe++;
+
+  if (unrevealedSafe === 0) {
+    gameOver = true;
+    clearInterval(timerInterval);
+    document.getElementById('reset-btn').textContent = '😎';
+    document.getElementById('message').textContent = `🎉 클리어! ${seconds}초`;
+  }
+}
+
+startGame();
+</script>
+</body>
+</html>
